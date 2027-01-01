@@ -20,15 +20,68 @@ public sealed partial class MainWindow
             : Data.GetProperty("value").ToString();
     }
 
-    private static StackPanel Commands(params UIElement[] children)
-    {
-        var panel = new StackPanel { Orientation = Orientation.Horizontal, Spacing = 8 };
-        foreach (var child in children) panel.Children.Add(child);
-        return panel;
-    }
-
     private static TextBlock Note(string text) =>
         new() { Text = text, TextWrapping = TextWrapping.Wrap, IsTextSelectionEnabled = true };
+
+    private static TextBlock Hint(string text)
+    {
+        var hint = Caption(text);
+        hint.TextWrapping = TextWrapping.Wrap;
+        hint.TextTrimming = TextTrimming.None;
+        return hint;
+    }
+
+    private static CheckBox Agreement(string text)
+    {
+        var box = new CheckBox { Content = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap } };
+        AutomationProperties.SetName(box, text);
+        return box;
+    }
+
+    private static Grid PlanColumns(FrameworkElement key, string value, string? reference, bool header = false)
+    {
+        static TextBlock Field(string text, bool muted)
+        {
+            var field = RustyUi.Cell(text, numeric: true, muted: muted);
+            field.TextWrapping = TextWrapping.Wrap;
+            field.TextTrimming = TextTrimming.None;
+            field.IsTextSelectionEnabled = !muted;
+            return field;
+        }
+        return reference == null
+            ? RustyUi.Cells((key, 2.5), (Field(value, header), 1))
+            : RustyUi.Cells((key, 2.1), (Field(value, header), 1.18), (Field(reference, header), 1.18));
+    }
+
+    private static Border PlanHeader(string key, string value, string? reference, bool selectable = true)
+    {
+        var header = RustyUi.Inset(PlanColumns(Caption(key), value, reference, true));
+        header.Padding = new Thickness(selectable ? 32 : 0, 6, 0, 6);
+        return header;
+    }
+
+    private static CheckBox PlanChoice(FrameworkElement content, string description)
+    {
+        var check = new CheckBox
+        {
+            Content = content, HorizontalAlignment = HorizontalAlignment.Stretch,
+            HorizontalContentAlignment = HorizontalAlignment.Stretch, Padding = new(12, 5, 0, 5)
+        };
+        AutomationProperties.SetName(check, description);
+        return check;
+    }
+
+    private FrameworkElement PlanPages(int count, int page, int pageSize, Func<int, Task> change)
+    {
+        int last = (count - 1) / pageSize;
+        var previous = ActionButton("Previous", () => change(page - 1));
+        var next = ActionButton("Next", () => change(page + 1));
+        previous.IsEnabled = page > 0;
+        next.IsEnabled = page < last;
+        var range = RustyUi.Cell($"Page {page + 1:N0} of {last + 1:N0}", muted: true);
+        range.Margin = new Thickness(4, 8, 4, 0);
+        return RustyUi.Toolbar(previous, range, next);
+    }
 
     private void BuildPages()
     {
@@ -38,10 +91,11 @@ public sealed partial class MainWindow
         ulong? pcComparison = null;
         var product = new ComboBox { PlaceholderText = "Application", MinWidth = 175 };
         AutomationProperties.SetName(product, "Profile type");
-        var exact = new CheckBox { Content = "Keep known package versions" };
-        var appVersions = new CheckBox { Content = "Keep known versions" };
-        var home = new StackPanel { Spacing = 10 };
+        var exact = Agreement("Keep known package versions");
+        var appVersions = Agreement("Keep known versions");
+        var home = new StackPanel { Spacing = 12 };
         var summary = Heading("");
+        summary.TextWrapping = TextWrapping.Wrap;
         var outline = new StackPanel { Spacing = 8 };
         var name = new TextBox { Header = "New file name without extension", Text = "Move plan", MaxLength = 96 };
         List<(Grid Bar, TextBlock Detail, ProgressBar Meter, Button Stop)> progress = [];
@@ -50,7 +104,7 @@ public sealed partial class MainWindow
         var activity = new StackPanel { Spacing = 8 };
         List<(string Title, string Message)> history = [];
         HashSet<string> failed = new(StringComparer.OrdinalIgnoreCase);
-        var profiles = new StackPanel { Spacing = 7 };
+        var profiles = new StackPanel();
         var collectionNotes = Note("");
         var notes = new Expander
         {
@@ -64,11 +118,11 @@ public sealed partial class MainWindow
         Func<bool, Task>? inventory = null;
         Action? chooseProfiles = null, showFailed = null, resetPreferences = null;
         string? savedPath = null;
-        var sourceAgreement = new CheckBox { Content = "Accept WinGet source agreements for the next export" };
+        var sourceAgreement = Agreement("Accept WinGet source agreements for the next export");
         bool busy = false, dirty = false;
         int revision = 0, attempted = 0, problems = 0;
-        string appStatus = "Open a Migration transfer or WinGet export, or explicitly read this PC. No installs run on opening.";
-        string prefStatus = "Choose an application, then select a local profile. Only approved values enter the plan.";
+        string appStatus = "WinGet may refresh its community catalog online. Only recognized packages appear.";
+        string prefStatus = "Only approved values enter the plan. Reading a profile does not modify it.";
         CanClosePreviewAsync = async () =>
         {
             if (busy) { Notify("Wait for this operation or choose Stop after current. A running installer or file replacement must finish."); return false; }
@@ -132,16 +186,30 @@ public sealed partial class MainWindow
 
         Grid Activity()
         {
-            var detail = Caption("");
+            var detail = RustyUi.Cell("", muted: true);
             var meter = new ProgressBar();
             AutomationProperties.SetName(meter, "Migration progress");
             var stop = ActionButton("Stop after current", async () => await CallAsync(new { op = "cancel" }));
             var bar = Row(new ProgressRing { IsActive = true, Width = 22, Height = 22 },
                 new StackPanel { Spacing = 4, Children = { detail, meter } }, stop);
             bar.Visibility = Visibility.Collapsed;
+            bar.Margin = new(0, 0, 10, 10);
             progress.Add((bar, detail, meter, stop));
             return bar;
         }
+
+        Grid WithProgress(FrameworkElement body)
+        {
+            var grid = new Grid();
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
+            grid.RowDefinitions.Add(new RowDefinition());
+            Grid.SetRow(body, 1);
+            grid.Children.Add(Activity());
+            grid.Children.Add(body);
+            return grid;
+        }
+
+        Grid Page(StackPanel body) => WithProgress(new ScrollViewer { Content = body, Padding = new(0, 0, 10, 4) });
 
         async Task Profiles()
         {
@@ -153,24 +221,21 @@ public sealed partial class MainWindow
             foreach (var value in data.EnumerateArray())
             {
                 string id = value.GetProperty("id").GetString()!;
-                var box = new CheckBox { Content = products[id] };
+                var box = Agreement(products[id]);
                 ToolTipService.SetToolTip(box, value.GetProperty("path").GetString() ?? products[id]);
                 profileChoices[id] = box;
-                profiles.Children.Add(box);
             }
+            profiles.Children.Add(RustyUi.Tiles(profileChoices.Values, 172, 4));
         }
 
-        string Describe(Choice item)
+        string ReferenceValue(Choice item)
         {
-            string origin = item.Product.Length == 0 ? item.Value : $"{products.GetValueOrDefault(item.Product, item.Product)}  ·  Proposed: {item.Value}";
-            if (!comparison.TryGetValue(item.Product, out var reference)) return origin;
+            if (!comparison.TryGetValue(item.Product, out var reference)) return "Not compared";
             if (item.Product == "" && pcComparison.HasValue)
-                return reference.TryGetValue(item.Key, out var version)
-                    ? $"{origin}  ·  Detected on this PC: {version}" : $"{origin}  ·  Not detected on this PC";
+                return reference.TryGetValue(item.Key, out var version) ? version : "Not detected";
             if (!reference.TryGetValue(item.Key, out var current))
-                return origin + (item.Product == "" ? "  ·  Not in reference" : "  ·  Currently unset");
-            if (current == item.Value && current != "Unknown version") return origin + "  ·  Matches reference";
-            return origin + $"  ·  Reference: {current}";
+                return item.Product == "" ? "Not in reference" : "Currently unset";
+            return current == item.Value && current != "Unknown version" ? "Matches reference" : current;
         }
 
         void SetReference(string group, IEnumerable<Choice> entries, IEnumerable<string> incompatible)
@@ -183,14 +248,17 @@ public sealed partial class MainWindow
         void AddChoices(bool fields)
         {
             var options = fields ? prefs : apps;
-            var info = Note("");
-            var count = Label("");
+            var info = Hint("");
+            info.IsTextSelectionEnabled = true;
+            var count = Hint("");
+            count.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetLiveSetting(count, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             var filter = new TextBox { PlaceholderText = fields ? "Filter by application or setting" : "Filter package IDs" };
             AutomationProperties.SetName(filter, filter.PlaceholderText);
             var subset = new ComboBox { ItemsSource = new[] { "All", "Selected", "Unselected",
                 fields ? "Only unset" : "Not detected", fields ? "Already set" : "Detected" }, SelectedIndex = 0 };
             AutomationProperties.SetName(subset, "Show entries");
-            var list = new StackPanel { Spacing = 6 };
+            var list = new StackPanel { Spacing = 8 };
             var scroll = new ScrollViewer { Content = list, Padding = new(0, 0, 10, 0) };
             int page = 0;
 
@@ -218,15 +286,46 @@ public sealed partial class MainWindow
                 if (reset) scroll.ChangeView(null, 0, null, true);
                 list.Children.Clear();
                 if (matches.Length == 0)
-                    list.Children.Add(Card(Note(subset.SelectedIndex >= 3
-                        ? "Compare this PC or a reference file to see available differences, or change the filter."
-                        : options.Count == 0 ? "No entries yet. Choose a source file above." : "No entries match your filters.")));
+                {
+                    list.Children.Add(options.Count == 0
+                        ? RustyUi.Empty(fields ? "\uE713" : "\uE71D", fields ? "Choose a profile source" : "Choose an application source",
+                            fields ? "Open a local settings file or choose the default profiles to read. Nothing is applied to this PC."
+                                : "Open a Migration transfer, drop a WinGet export or read this PC with WinGet. Opening a file never installs software.")
+                        : RustyUi.Empty("\uE721", "No matching entries", subset.SelectedIndex >= 3
+                            ? "Compare with a reference or change the filters to show more entries."
+                            : "Try another search or switch the selection filter to All."));
+                    if (options.Count > 0) list.Children.Add(ActionButton("Reset filters", () =>
+                    {
+                        filter.Text = "";
+                        subset.SelectedIndex = 0;
+                        return Task.CompletedTask;
+                    }));
+                    return;
+                }
+                Task ChangePage(int target)
+                {
+                    page = target;
+                    Render();
+                    scroll.ChangeView(null, 0, null, true);
+                    return Task.CompletedTask;
+                }
+                bool compared = options.Any(item => comparison.ContainsKey(item.Product));
+                string? reference = !compared ? null : !fields && pcComparison.HasValue ? "Detected on this PC" : "Reference";
+                var table = new StackPanel { Spacing = 2 };
+                table.Children.Add(PlanHeader(fields ? "Application and setting" : "Package ID", fields ? "Proposed" : "Recorded version", reference));
+                if (matches.Length > 48) list.Children.Add(PlanPages(matches.Length, page, 48, ChangePage));
                 foreach (var item in matches.Skip(page * 48).Take(48))
                 {
-                    var check = new CheckBox { IsChecked = item.Selected, HorizontalAlignment = HorizontalAlignment.Stretch };
-                    var description = new StackPanel { Spacing = 3, Children = { Label(item.Key), Note(Describe(item)) } };
-                    check.Content = description;
-                    AutomationProperties.SetName(check, $"{item.Key}, {Describe(item)}");
+                    string app = products.GetValueOrDefault(item.Product, item.Product);
+                    var key = new StackPanel { Spacing = 2, Children = {
+                        new TextBlock { Text = item.Key, TextWrapping = TextWrapping.Wrap }
+                    }};
+                    if (fields) key.Children.Add(Hint(app));
+                    string? current = compared ? ReferenceValue(item) : null;
+                    string description = fields ? $"{app}, {item.Key}, proposed {item.Value}" : $"{item.Key}, recorded version {item.Value}";
+                    if (compared) description += $", {reference}: {current}";
+                    var check = PlanChoice(PlanColumns(key, item.Value, current), description);
+                    check.IsChecked = item.Selected;
                     check.Click += (_, _) =>
                     {
                         if (busy) { check.IsChecked = item.Selected; return; }
@@ -235,17 +334,12 @@ public sealed partial class MainWindow
                         if (subset.SelectedIndex is 1 or 2) Render();
                         else UpdateCount(matches.Length);
                     };
-                    list.Children.Add(Card(check));
+                    table.Children.Add(check);
                 }
-                if (matches.Length > 48)
-                {
-                    var nav = Commands();
-                    if (page > 0) nav.Children.Add(ActionButton("Previous", () => { page--; Render(); scroll.ChangeView(null, 0, null, true); return Task.CompletedTask; }));
-                    nav.Children.Add(Label($"{page + 1} / {(matches.Length + 47) / 48}"));
-                    if ((page + 1) * 48 < matches.Length)
-                        nav.Children.Add(ActionButton("Next", () => { page++; Render(); scroll.ChangeView(null, 0, null, true); return Task.CompletedTask; }));
-                    list.Children.Add(nav);
-                }
+                var listing = Card(table);
+                listing.Padding = new Thickness(12, 8, 12, 8);
+                list.Children.Add(listing);
+                if (matches.Length > 48) list.Children.Add(PlanPages(matches.Length, page, 48, ChangePage));
             }
 
             async Task Open(bool reference, string? supplied = null)
@@ -373,22 +467,22 @@ public sealed partial class MainWindow
             }
 
             var tools = new StackPanel { Spacing = 8 };
-            tools.Children.Add(Activity());
             if (fields)
             {
-                tools.Children.Add(Commands(product, ActionButton("Open profile", () => Open(false)), ActionButton("Compare profile", () => Open(true))));
+                var choose = RustyUi.Toolbar(product, ActionButton("Open profile", () => Open(false), true),
+                    ActionButton("Compare profile", () => Open(true)));
                 var expander = new Expander
                 {
                     Header = "Read default profiles on this PC", HorizontalAlignment = HorizontalAlignment.Stretch,
                     HorizontalContentAlignment = HorizontalAlignment.Stretch
                 };
                 expander.Content = new StackPanel { Spacing = 6, Children = {
-                    new ScrollViewer { Content = profiles, MaxHeight = 118 },
-                    Commands(ActionButton("All supported", () => { foreach (var box in profileChoices.Values) box.IsChecked = true; return Task.CompletedTask; }),
+                    new ScrollViewer { Content = profiles, MaxHeight = 154 },
+                    RustyUi.Toolbar(ActionButton("All supported", () => { foreach (var box in profileChoices.Values) box.IsChecked = true; return Task.CompletedTask; }),
                         ActionButton("None", () => { foreach (var box in profileChoices.Values) box.IsChecked = false; return Task.CompletedTask; }),
                         ActionButton("Read preferences", async () => { await Capture(); expander.IsExpanded = false; }, true))
                 }};
-                tools.Children.Add(expander);
+                tools.Children.Add(RustyUi.Pair(choose, expander, 860, 1.2));
                 tools.Children.Add(notes);
                 chooseProfiles = () => { GoTo(2); expander.IsExpanded = true; };
                 resetPreferences = () =>
@@ -402,8 +496,9 @@ public sealed partial class MainWindow
             }
             else
             {
-                tools.Children.Add(Commands(ActionButton("Read WinGet", () => Inventory(false)), ActionButton("Compare PC", () => Inventory(true)), appVersions));
-                tools.Children.Add(sourceAgreement);
+                var read = RustyUi.Toolbar(ActionButton("Read WinGet…", () => Inventory(false)),
+                    ActionButton("Compare PC…", () => Inventory(true)), appVersions);
+                tools.Children.Add(RustyUi.Pair(read, sourceAgreement, 842, 1.12));
                 openJson = () => Open(false);
                 inventory = Inventory;
                 showFailed = () => { filter.Text = ""; subset.SelectedIndex = 1; GoTo(1); };
@@ -414,25 +509,32 @@ public sealed partial class MainWindow
                 };
             }
             tools.Children.Add(info);
-            tools.Children.Add(Row(subset, filter, ActionButton("Review plan", () => { GoTo(3); return Task.CompletedTask; })));
-            tools.Children.Add(Row(ActionButton("Select matches", () => SelectMatches(true)), count,
-                Commands(ActionButton("Clear matches", () => SelectMatches(false)), ActionButton("Clear all", () => SelectMatches(false, true)))));
-            var grid = new Grid { RowSpacing = 10 };
+            var bulk = RustyUi.Toolbar(ActionButton("Select matches", () => SelectMatches(true)),
+                ActionButton("Clear matches", () => SelectMatches(false)), ActionButton("Clear all", () => SelectMatches(false, true)));
+            bulk.HorizontalAlignment = HorizontalAlignment.Right;
+            var filters = new StackPanel { Spacing = 6, Margin = new(0, 0, 10, 0), Children = {
+                Row(subset, filter, ActionButton("Review plan", () => { GoTo(3); return Task.CompletedTask; })),
+                RustyUi.Pair(count, bulk, 650, .7)
+            }};
+            var grid = new Grid { RowSpacing = 8 };
+            grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
             grid.RowDefinitions.Add(new RowDefinition());
-            Grid.SetRow(scroll, 1);
+            Grid.SetRow(filters, 1);
+            Grid.SetRow(scroll, 2);
             var toolbar = new ScrollViewer { Content = tools, Padding = new(0, 0, 10, 0) };
-            grid.SizeChanged += (_, args) => toolbar.MaxHeight = Math.Max(170, args.NewSize.Height - 135);
+            grid.SizeChanged += (_, args) => toolbar.MaxHeight = Math.Clamp(args.NewSize.Height * .42, 88, 320);
             grid.Children.Add(toolbar);
+            grid.Children.Add(filters);
             grid.Children.Add(scroll);
             filter.TextChanged += (_, _) => Render(true);
             subset.SelectionChanged += (_, _) => Render(true);
-            AddPage(fields ? "Preferences" : "Applications", fields ? "\uE713" : "\uE71D", grid, async () =>
+            AddPage(fields ? "Preferences" : "Applications", fields ? "\uE713" : "\uE71D", WithProgress(grid), async () =>
             {
                 currentFilter = filter;
                 if (fields) await Profiles();
                 Render();
-            }, fields ? null : Commands(ActionButton("Compare export", () => Open(true)), ActionButton("Open JSON", () => Open(false), true)));
+            }, fields ? null : RustyUi.Toolbar(ActionButton("Compare export", () => Open(true)), ActionButton("Open JSON", () => Open(false), true)));
         }
 
         object Selection() => new
@@ -454,47 +556,58 @@ public sealed partial class MainWindow
             await inventory(compare);
         }
 
+        Button ExportPackages() => ActionButton("WinGet JSON", () => Save("winget"));
+
+        StackPanel ExportOptions(TextBox fileName, Button? packages)
+        {
+            var actions = RustyUi.Toolbar(ActionButton("Save transfer", () => Save("transfer"), true),
+                ActionButton("Save checklist", () => Save("checklist")));
+            if (packages != null) actions.Children.Add(packages);
+            return new StackPanel { Spacing = 8, Children = {
+                fileName, actions, Hint("Files are unencrypted. Choose a new name and keep transfers and reports private.")
+            }};
+        }
+
         Task Transfer()
         {
             home.Children.Clear();
-            home.Children.Add(Card(new StackPanel { Spacing = 8, Children = {
+            var collect = Card(new StackPanel { Spacing = 10, Children = {
                 Heading("Collect on the old PC"),
-                Note("Choose applications and supported preferences. Review the list and save only the entries you want to move."),
-                Commands(ActionButton("Read WinGet…", () => ReadInventory(false), true),
+                Note("Read recognized packages or choose local application profiles. Select the entries to include before saving a transfer."),
+                RustyUi.Toolbar(ActionButton("Read WinGet…", () => ReadInventory(false), true),
                     ActionButton("Choose profiles", () => { chooseProfiles?.Invoke(); return Task.CompletedTask; }))
-            }}));
-            home.Children.Add(Card(new StackPanel { Spacing = 8, Children = {
+            }});
+            var destination = Card(new StackPanel { Spacing = 10, Children = {
                 Heading("Review on the new PC"),
-                Note("Open or drop one Migration transfer or WinGet export. Compare installed apps, review missing packages and preview settings separately. Opening a file never applies it."),
-                Commands(ActionButton("Open JSON", OpenTransfer, true),
+                Note("Open or drop one transfer or WinGet export. Compare installed apps and preview settings separately. Opening a file never applies it."),
+                RustyUi.Toolbar(ActionButton("Open JSON", OpenTransfer, true),
                     ActionButton("Compare PC…", () => ReadInventory(true)),
                     ActionButton("Review plan", () => { GoTo(3); return Task.CompletedTask; }))
-            }}));
+            }});
             int packages = apps.Count(p => p.Selected), values = prefs.Count(p => p.Selected);
             if (apps.Count + prefs.Count > 0)
             {
-                var stem = new TextBox { Header = name.Header, Text = name.Text, MaxLength = name.MaxLength };
-                stem.TextChanged += (_, _) => name.Text = stem.Text;
                 var details = new StackPanel { Spacing = 8, Children = {
-                    Heading($"{packages:N0} applications  ·  {values:N0} preferences chosen"),
-                    Note(appVersions.IsChecked == true ? "Keep recorded versions where available." : "Request the latest available package versions."),
-                    Commands(ActionButton("Applications", () => { GoTo(1); return Task.CompletedTask; }),
+                    Heading("Current selection"),
+                    RustyUi.Cells((Hint("Applications"), 2), (RustyUi.Cell($"{packages:N0} of {apps.Count:N0}", true), 1)),
+                    RustyUi.Cells((Hint("Preferences"), 2), (RustyUi.Cell($"{values:N0} of {prefs.Count:N0}", true), 1)),
+                    RustyUi.Toolbar(ActionButton("Applications", () => { GoTo(1); return Task.CompletedTask; }),
                         ActionButton("Preferences", () => { GoTo(2); return Task.CompletedTask; }))
                 }};
+                if (packages > 0)
+                    details.Children.Add(Hint(appVersions.IsChecked == true ? "Keep recorded versions where available." : "Request the latest available versions."));
                 if (packages + values > 0)
                 {
-                    details.Children.Add(stem);
-                    var save = Commands(ActionButton("Save transfer", () => Save("transfer"), true),
-                        ActionButton("Save checklist", () => Save("checklist")));
-                    if (packages > 0) save.Children.Add(ActionButton("WinGet JSON", () => Save("winget")));
-                    details.Children.Add(save);
+                    var stem = new TextBox { Header = name.Header, Text = name.Text, MaxLength = name.MaxLength };
+                    stem.TextChanged += (_, _) => name.Text = stem.Text;
+                    home.Children.Add(Card(RustyUi.Pair(details, ExportOptions(stem, packages > 0 ? ExportPackages() : null), 730, .83)));
                 }
-                home.Children.Add(Card(details));
+                else home.Children.Add(Card(details));
             }
             if (savedPath is string path)
-                home.Children.Add(Card(new StackPanel { Spacing = 6, Children = {
+                home.Children.Add(RustyUi.Inset(new StackPanel { Spacing = 6, Children = {
                     Note($"Last saved: {path}"),
-                    Commands(ActionButton("Show file in Explorer", async () =>
+                    RustyUi.Toolbar(ActionButton("Show file in Explorer", async () =>
                     {
                         var latest = await Request(new { op = "reveal" });
                         if (latest.GetProperty("path").GetString() != path) throw new InvalidOperationException("Choose the latest saved file.");
@@ -504,12 +617,18 @@ public sealed partial class MainWindow
                         if (!await Launcher.LaunchFolderAsync(folder, options)) throw new InvalidOperationException("The saved file could not be shown.");
                     }), ActionButton("Dismiss", () => { savedPath = null; return Transfer(); }))
                 }}));
-            home.Children.Add(Note("Transfers and reports are unencrypted. Keep them private. Sign in again on the destination; accounts and documents aren't transferred."));
+            home.Children.Add(RustyUi.Pair(collect, destination, 746));
+            home.Children.Add(Hint("Transfers are unencrypted. Sign in again on the destination. Accounts and documents aren’t transferred."));
             return Task.CompletedTask;
         }
 
         var reviewImports = ActionButton("Review WinGet imports", PrepareInstall);
         var previewPreferences = ActionButton("Preview on this PC", () => Preview(new { op = "preview", selection = Selection() }));
+        var savePackages = ExportPackages();
+        var exportPlan = new ContentControl
+        {
+            Content = ExportOptions(name, savePackages), HorizontalContentAlignment = HorizontalAlignment.Stretch
+        };
 
         async Task Review()
         {
@@ -518,10 +637,13 @@ public sealed partial class MainWindow
             summary.Text = $"{packages:N0} applications  ·  {values:N0} preferences";
             outline.Children.Clear();
             exact.IsEnabled = packages > 0;
+            exportPlan.IsEnabled = packages + values > 0;
+            savePackages.IsEnabled = packages > 0;
             reviewImports.IsEnabled = previewPreferences.IsEnabled = false;
             if (packages + values == 0)
             {
-                outline.Children.Add(Note("Choose packages or preferences before saving a plan."));
+                outline.Children.Add(RustyUi.Empty("\uE9D5", "No entries selected",
+                    "Choose applications or preferences to prepare a checklist, review changes or save a transfer."));
                 return;
             }
             var result = await Request(new { op = "review", selection = Selection() });
@@ -534,15 +656,21 @@ public sealed partial class MainWindow
                 int fixedVersions = exact.IsChecked == true
                     ? queue.Count(p => p.Data.GetProperty("version").ValueKind == JsonValueKind.String) : 0;
                 reviewImports.IsEnabled = queue.Length > 0;
-                outline.Children.Add(Heading($"{queue.Length:N0} imports  ·  {fixedVersions:N0} recorded versions  ·  {queue.Length - fixedVersions:N0} latest"));
-                outline.Children.Add(Note(detected == null
+                outline.Children.Add(RustyUi.Tiles(new FrameworkElement[] {
+                    RustyUi.Metric("WinGet imports", $"{queue.Length:N0}"),
+                    RustyUi.Metric("Recorded versions", $"{fixedVersions:N0}"),
+                    RustyUi.Metric("Latest available", $"{queue.Length - fixedVersions:N0}")
+                }, 170, 3));
+                outline.Children.Add(Hint(detected == null
                     ? "Use Compare PC to skip detected packages. Comparing a file does not skip any imports."
                     : $"{packages - queue.Length:N0} already present and skipped for imports only."));
             }
-            if (values > 0) outline.Children.Add(Note("Open each target app once and close it before previewing the exact file and preference changes."));
+            if (values > 0) outline.Children.Add(Hint("Open each target app once and close it before previewing the exact file and preference changes."));
             string[] lines = result.GetProperty("checklist").GetString()!.Split("\r\n");
-            outline.Children.Add(Note(string.Join(Environment.NewLine, lines.Take(140))));
-            if (lines.Length > 140) outline.Children.Add(Caption("Preview shortened. Choose Selected on each page to review all entries."));
+            outline.Children.Add(RustyUi.Inset(new ScrollViewer {
+                Content = Note(string.Join(Environment.NewLine, lines.Take(140))), MaxHeight = 290
+            }));
+            if (lines.Length > 140) outline.Children.Add(Hint("Checklist shortened. Choose Selected on each page to review all entries."));
         }
 
         async Task Save(string format)
@@ -604,23 +732,25 @@ public sealed partial class MainWindow
             if (version != revision) return;
             string[] packages = data.GetProperty("packages").EnumerateArray()
                 .Select(p => $"{p.GetProperty("id")}  ·  {p.GetProperty("version").GetString() ?? "Latest available"}").ToArray();
-            var list = new ListView { ItemsSource = packages, MaxHeight = 285 };
+            var list = new ListView { ItemsSource = packages, MaxHeight = 320, ItemContainerStyle = StyleFor("ResultItem") };
             var full = Note("Select an entry to see its full ID and version.");
             list.SelectionChanged += (_, _) => full.Text = list.SelectedItem as string ?? "";
             AutomationProperties.SetName(list, "Reviewed WinGet imports");
-            var trust = new CheckBox { Content = "I reviewed and trust these package IDs and versions." };
-            var agreements = new CheckBox { Content = "Accept source and package agreements for this run." };
+            var trust = Agreement("I reviewed and trust these package IDs and versions.");
+            var agreements = Agreement("Accept source and package agreements for this run.");
             reviewBody.Children.Clear();
-            reviewBody.Children.Add(Heading($"{packages.Length:N0} WinGet imports"));
-            reviewBody.Children.Add(Note(pcComparison.HasValue
-                ? $"{data.GetProperty("skipped")} selected packages were detected on this PC and will be skipped."
-                : "No PC comparison. The review includes every selected package."));
-            reviewBody.Children.Add(Note("Only the standard community source is used. WinGet imports one package at a time without upgrades. Third-party installers can use the network, download dependencies or request permission."));
-            reviewBody.Children.Add(Card(list));
-            reviewBody.Children.Add(full);
-            reviewBody.Children.Add(agreements);
-            reviewBody.Children.Add(trust);
-            reviewBody.Children.Add(ActionButton("Start imports…", async () =>
+            var queue = new StackPanel { Spacing = 8, Children = {
+                Heading($"{packages.Length:N0} WinGet imports"),
+                Hint(pcComparison.HasValue ? $"{data.GetProperty("skipped")} selected packages were detected on this PC and will be skipped."
+                    : "No PC comparison. The review includes every selected package."),
+                list, full
+            }};
+            var approvals = new StackPanel { Spacing = 10, Children = {
+                Heading("Installation permissions"),
+                Note("Only the standard community source is used. WinGet imports one package at a time without upgrades. Third-party installers can use the network, download dependencies or request permission."),
+                agreements, trust
+            }};
+            approvals.Children.Add(ActionButton("Start imports…", async () =>
             {
                 if (trust.IsChecked != true || version != revision)
                     throw new InvalidOperationException("Review and acknowledge the current package list.");
@@ -628,6 +758,7 @@ public sealed partial class MainWindow
                 if (!await ConfirmAsync("Install with WinGet?", $"Import {packages.Length:N0} reviewed community packages, without requesting upgrades?\n\nAccept source and package agreements: {(agree ? "Yes" : "No")}.\nStarting imports can change this PC.", "Start imports")) return;
                 await Execute(new { op = "install", ticket = data.GetProperty("ticket").GetUInt64(), agree, reviewed = true, confirmed = true }, true);
             }));
+            reviewBody.Children.Add(RustyUi.Pair(Card(queue), Card(approvals), 810, 1.18));
             GoTo(6);
         }
 
@@ -639,10 +770,20 @@ public sealed partial class MainWindow
             bool undo = data.GetProperty("undo").GetBoolean();
             var edits = new List<(JsonElement Row, CheckBox Choice)>();
             var final = new StackPanel { Spacing = 8 };
-            var fields = new StackPanel { Spacing = 6 };
-            var count = Label("");
+            var fields = new StackPanel { Spacing = 4 };
+            var count = Hint("");
+            count.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetLiveSetting(count, Microsoft.UI.Xaml.Automation.Peers.AutomationLiveSetting.Polite);
             static string Delta(JsonElement row) =>
                 $"{row.GetProperty("key")}: {row.GetProperty("before")}  →  {row.GetProperty("after")}";
+            static Grid ChangeFields(JsonElement row)
+            {
+                var key = new StackPanel { Spacing = 2, Children = {
+                    new TextBlock { Text = row.GetProperty("key").GetString(), TextWrapping = TextWrapping.Wrap }
+                }};
+                if (!row.GetProperty("changed").GetBoolean()) key.Children.Add(Hint("Unchanged"));
+                return PlanColumns(key, row.GetProperty("before").ToString(), row.GetProperty("after").ToString());
+            }
             void Update()
             {
                 final.Children.Clear();
@@ -666,13 +807,15 @@ public sealed partial class MainWindow
                     previous = app;
                     fields.Children.Add(Heading(app));
                     fields.Children.Add(Note($"{row.GetProperty("target")}{(row.GetProperty("creates").GetBoolean() ? "  ·  New file" : "")}"));
+                    fields.Children.Add(PlanHeader("Setting", "Current", undo ? "Restore" : "Proposed"));
                 }
                 bool changed = row.GetProperty("changed").GetBoolean();
-                string title = row.GetProperty("problem").GetString() is string reason
-                    ? $"{row.GetProperty("key")}  ·  {reason}" : Delta(row) + (changed ? "" : "  ·  Unchanged");
-                var toggle = new CheckBox { Content = new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap },
-                    IsEnabled = changed, HorizontalAlignment = HorizontalAlignment.Stretch };
-                AutomationProperties.SetName(toggle, $"{app}: {title}");
+                string? problem = row.GetProperty("problem").GetString();
+                string title = problem != null
+                    ? $"{row.GetProperty("key")}  ·  {problem}" : Delta(row) + (changed ? "" : "  ·  Unchanged");
+                var toggle = PlanChoice(problem == null ? ChangeFields(row) :
+                    new TextBlock { Text = title, TextWrapping = TextWrapping.Wrap }, $"{app}: {title}");
+                toggle.IsEnabled = changed;
                 toggle.Click += (_, _) => Update();
                 edits.Add((row, toggle));
                 fields.Children.Add(toggle);
@@ -689,10 +832,11 @@ public sealed partial class MainWindow
                 foreach (var group in chosen.GroupBy(r => r.GetProperty("target").GetString()))
                 {
                     lines.Children.Add(Note($"{group.Key}{(group.First().GetProperty("creates").GetBoolean() ? "  ·  Create file" : "")}"));
-                    foreach (var row in group) lines.Children.Add(Note(Delta(row)));
+                    lines.Children.Add(PlanHeader("Setting", "Current", undo ? "Restore" : "Proposed", selectable: false));
+                    foreach (var row in group) lines.Children.Add(ChangeFields(row));
                 }
                 final.Children.Add(Card(new ScrollViewer { Content = lines, MaxHeight = 225 }));
-                var acknowledged = new CheckBox { Content = "I reviewed these changes and closed the target applications." };
+                var acknowledged = Agreement("I reviewed these changes and closed the target applications.");
                 final.Children.Add(acknowledged);
                 final.Children.Add(ActionButton(undo ? "Back up and restore…" : "Back up and apply…", async () =>
                 {
@@ -707,10 +851,10 @@ public sealed partial class MainWindow
             reviewBody.Children.Clear();
             reviewBody.Children.Add(Heading(undo ? "Preview undo" : "Preview on this PC"));
             reviewBody.Children.Add(Note("Choose individual changes. Unsupported current values are left untouched. Restoring “Not set” removes that key but leaves the file in place."));
-            reviewBody.Children.Add(Commands(ActionButton("Only unset", () => Select(true, true)),
+            reviewBody.Children.Add(RustyUi.Toolbar(ActionButton("Only unset", () => Select(true, true)),
                 ActionButton("All changes", () => Select(true)), ActionButton("Clear", () => Select(false))));
-            reviewBody.Children.Add(Card(new ScrollViewer { Content = fields, MaxHeight = 290 }));
-            reviewBody.Children.Add(Row(ActionButton("Review changes", FinalReview, true), count, new Grid()));
+            reviewBody.Children.Add(Card(new ScrollViewer { Content = fields, MaxHeight = 368, Padding = new(0, 0, 10, 0) }));
+            reviewBody.Children.Add(Row(new Grid(), count, ActionButton("Review changes", FinalReview, true)));
             reviewBody.Children.Add(final);
             GoTo(6);
         }
@@ -719,32 +863,49 @@ public sealed partial class MainWindow
         {
             backupBody.Children.Clear();
             var items = data.GetProperty("rows").EnumerateArray().ToArray();
-            backupBody.Children.Add(Label($"{items.Length} local undo records  ·  {data.GetProperty("skipped")} skipped"));
+            backupBody.Children.Add(Hint($"{items.Length:N0} local undo records  ·  {data.GetProperty("skipped")} skipped. Records contain approved prior values, not entire profiles."));
+            if (items.Length == 0)
+            {
+                backupBody.Children.Add(RustyUi.Empty("\uE81C", "No undo records available",
+                    "Restore individual settings here after applying a reviewed change on this PC."));
+                return;
+            }
+            FrameworkElement Pager() => PlanPages(items.Length, page, 20, p => { ShowBackups(data, p); return Task.CompletedTask; });
+            if (items.Length > 20) backupBody.Children.Add(Pager());
+            var backups = new List<FrameworkElement>();
             foreach (var record in items.Skip(page * 20).Take(20))
             {
                 long when = record.GetProperty("when").GetInt64();
                 string date = when is >= 0 and <= 253402300799999 ? DateTimeOffset.FromUnixTimeMilliseconds(when).ToLocalTime().ToString("G") : "Date unavailable";
-                backupBody.Children.Add(Card(new StackPanel { Spacing = 7, Children = {
-                    Label($"{record.GetProperty("app")}  ·  {date}"),
-                    Note(string.Join("\n", record.GetProperty("values").EnumerateArray().Select(v => v.GetString()))),
-                    ActionButton("Preview undo", () => Preview(new { op = "undo", generation = data.GetProperty("generation").GetUInt64(), index = record.GetProperty("index").GetInt32() }))
+                var undo = ActionButton("Preview undo", () => Preview(new { op = "undo",
+                    generation = data.GetProperty("generation").GetUInt64(), index = record.GetProperty("index").GetInt32() }));
+                AutomationProperties.SetName(undo, $"Preview undo for {record.GetProperty("app")} from {date}");
+                var app = Heading(record.GetProperty("app").GetString()!);
+                app.TextWrapping = TextWrapping.Wrap;
+                backups.Add(Card(new StackPanel { Spacing = 8, Children = {
+                    Row(new FontIcon { Glyph = "\uE81C", FontSize = 17 },
+                        new StackPanel { Spacing = 2, Children = { app, Hint(date) } }, undo),
+                    Note(string.Join("\n", record.GetProperty("values").EnumerateArray().Select(v => v.GetString())))
                 }}));
             }
-            var buttons = Commands();
-            if (page > 0) buttons.Children.Add(ActionButton("Previous", () => { ShowBackups(data, page - 1); return Task.CompletedTask; }));
-            if ((page + 1) * 20 < items.Length) buttons.Children.Add(ActionButton("Next", () => { ShowBackups(data, page + 1); return Task.CompletedTask; }));
-            backupBody.Children.Add(buttons);
+            backupBody.Children.Add(RustyUi.Tiles(backups, 380, 2));
+            if (items.Length > 20) backupBody.Children.Add(Pager());
         }
 
         Task ShowActivity(int page)
         {
             activity.Children.Clear();
-            if (attempted != 0) activity.Children.Add(Heading($"{attempted:N0} operations attempted  ·  {problems:N0} reported a problem"));
-            activity.Children.Add(Note("Results stay in this session. Compare the PC again after imports. Check Backups for per-application recovery."));
-            activity.Children.Add(Commands(ActionButton("Compare PC…", () => ReadInventory(true)),
+            if (attempted != 0) activity.Children.Add(Heading($"{attempted:N0} attempted  ·  {problems:N0} reported a problem"));
+            activity.Children.Add(Hint("Results stay in this session. Compare the PC again after imports. Check Backups for per-application recovery."));
+            activity.Children.Add(RustyUi.Toolbar(ActionButton("Compare PC…", () => ReadInventory(true)),
                 ActionButton("Backups", () => { GoTo(4); return Task.CompletedTask; }),
                 ActionButton("Run plan", () => { GoTo(3); return Task.CompletedTask; })));
-            if (history.Count == 0) activity.Children.Add(Heading("No operations recorded yet."));
+            if (history.Count == 0)
+            {
+                activity.Children.Add(RustyUi.Empty("\uE9D9", "No operations recorded yet",
+                    "WinGet exports, profile collections and results of reviewed changes will appear here."));
+                return Task.CompletedTask;
+            }
             int retry = apps.Count(app => failed.Contains(app.Key));
             if (retry > 0) activity.Children.Add(ActionButton($"Select {retry} failed packages for review", async () =>
             {
@@ -753,21 +914,26 @@ public sealed partial class MainWindow
                 Changed();
                 showFailed?.Invoke();
             }));
+            if (history.Count > 30) activity.Children.Add(PlanPages(history.Count, page, 30, ShowActivity));
+            var log = new StackPanel { Spacing = 14 };
             foreach (var (title, detail) in history.Skip(page * 30).Take(30))
-                activity.Children.Add(Card(new StackPanel { Spacing = 5, Children = {
-                    Label(title), Note(detail), ActionButton("Copy result", () =>
-                    {
-                        var package = new DataPackage();
-                        package.SetText($"{title}\n{detail}");
-                        Clipboard.SetContent(package);
-                        Notify("Result copied.");
-                        return Task.CompletedTask;
-                    })
-                }}));
-            var buttons = Commands();
-            if (page > 0) buttons.Children.Add(ActionButton("Previous", () => ShowActivity(page - 1)));
-            if ((page + 1) * 30 < history.Count) buttons.Children.Add(ActionButton("Next", () => ShowActivity(page + 1)));
-            activity.Children.Add(buttons);
+            {
+                var copy = IconButton("\uE8C8", $"Copy result: {title}");
+                copy.Click += async (_, _) => await GuardAsync(() =>
+                {
+                    var package = new DataPackage();
+                    package.SetText($"{title}\n{detail}");
+                    Clipboard.SetContent(package);
+                    Notify("Result copied.");
+                    return Task.CompletedTask;
+                });
+                var stamp = Hint(title);
+                stamp.IsTextSelectionEnabled = true;
+                log.Children.Add(Row(new FontIcon { Glyph = "\uE9D9", FontSize = 15 },
+                    new StackPanel { Spacing = 3, Children = { stamp, Note(detail) } }, copy));
+            }
+            activity.Children.Add(Card(log));
+            if (history.Count > 30) activity.Children.Add(PlanPages(history.Count, page, 30, ShowActivity));
             return Task.CompletedTask;
         }
 
@@ -789,7 +955,7 @@ public sealed partial class MainWindow
             GoTo(0);
         }
 
-        AddPage("Transfer", "\uE8AB", Page(home, "Move to a new PC"), Transfer, ActionButton("Start over", Reset));
+        AddPage("Transfer", "\uE8AB", Page(home), Transfer, ActionButton("Start over", Reset));
         AddChoices(false);
         AddChoices(true);
         PageSurface.AllowDrop = true;
@@ -828,33 +994,35 @@ public sealed partial class MainWindow
             await GuardAsync(Review);
         };
         var review = new StackPanel { Spacing = 12 };
-        review.Children.Add(Activity());
-        review.Children.Add(Card(new StackPanel { Spacing = 10, Children = {
-            summary, exact,
-            Note("Review imports and preference changes separately. Opening a transfer never installs software or writes settings."),
-            Commands(ActionButton("Edit apps", () => { GoTo(1); return Task.CompletedTask; }),
+        var choices = Card(new StackPanel { Spacing = 8, Children = {
+            summary, exact, RustyUi.Toolbar(ActionButton("Edit apps", () => { GoTo(1); return Task.CompletedTask; }),
                 ActionButton("Compare PC…", () => ReadInventory(true)),
-                ActionButton("Edit preferences", () => { GoTo(2); return Task.CompletedTask; })),
-            Commands(reviewImports, previewPreferences),
-            name, Commands(ActionButton("Save transfer", () => Save("transfer"), true),
-                ActionButton("WinGet JSON", () => Save("winget")), ActionButton("Save checklist", () => Save("checklist")))
-        }}));
-        review.Children.Add(Card(outline));
-        AddPage("Run plan", "\uE9D5", new ScrollViewer { Content = review, Padding = new(0, 0, 10, 0) }, Review,
-            ActionButton("Clear plan", Reset));
-        ScrollViewer Page(StackPanel content, string explanation) => new()
-        {
-            Content = new StackPanel { Spacing = 10, Children = { Activity(), Note(explanation), content } }, Padding = new(0, 0, 10, 0)
-        };
-        AddPage("Backups", "\uE81C", Page(backupBody, "Read undo records from this preview’s local data folder. Only approved previous values are stored, not entire profiles."),
+                ActionButton("Edit preferences", () => { GoTo(2); return Task.CompletedTask; }))
+        }});
+        review.Children.Add(RustyUi.Pair(choices, Card(exportPlan), 784));
+        review.Children.Add(Hint("Review imports and preference changes separately. Opening a transfer never installs software or writes settings."));
+        review.Children.Add(RustyUi.Toolbar(reviewImports, previewPreferences));
+        review.Children.Add(outline);
+        AddPage("Run plan", "\uE9D5", Page(review), Review, ActionButton("Clear plan", Reset));
+        AddPage("Backups", "\uE81C", Page(backupBody), () =>
+            {
+                if (backupBody.Children.Count == 0) backupBody.Children.Add(RustyUi.Empty("\uE81C", "Read local undo records",
+                    "Read backups to see approved prior values, not entire profiles. Preview and confirm any restore separately."));
+                return Task.CompletedTask;
+            },
             commands: ActionButton("Read backups", async () =>
             {
                 var data = await Request(new { op = "backups" });
                 reviewBody.Children.Clear();
                 ShowBackups(data, 0);
             }, true));
-        AddPage("Activity", "\uE9D9", Page(activity, "Session activity"), () => ShowActivity(0));
-        AddPage("Review", "\uE7C3", Page(reviewBody, "Start a review from Run plan or Backups. Changing a selection invalidates the review."),
+        AddPage("Activity", "\uE9D9", Page(activity), () => ShowActivity(0));
+        AddPage("Review", "\uE7C3", Page(reviewBody), () =>
+            {
+                if (reviewBody.Children.Count == 0) reviewBody.Children.Add(RustyUi.Empty("\uE7C3", "No current review",
+                    "Start a review from Run plan or Backups. Changing the selection invalidates a previous review."));
+                return Task.CompletedTask;
+            },
             commands: ActionButton("Run plan", () => { GoTo(3); return Task.CompletedTask; }));
         for (int i = 0; i < 6; i++)
         {
