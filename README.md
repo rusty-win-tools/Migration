@@ -1,5 +1,10 @@
 <p align="center"><img src="docs/images/banner.svg" width="100%" alt="Rusty Migration: Recreate your selected apps and settings on a new PC"></p>
 <h1 align="center"><img src="docs/images/icon.svg" width="40" height="40" align="middle" alt=""> Rusty Migration</h1>
+<p align="center">
+  <a href="https://github.com/rusty-win-tools/Migration/actions/workflows/windows.yml"><img src="https://github.com/rusty-win-tools/Migration/actions/workflows/windows.yml/badge.svg?branch=main" alt="Windows CI and release"></a>
+  <a href="https://github.com/rusty-win-tools/Migration/actions/workflows/security.yml"><img src="https://github.com/rusty-win-tools/Migration/actions/workflows/security.yml/badge.svg?branch=main" alt="Repository security"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue" alt="MIT license"></a>
+</p>
 <p align="center"><a href="#windows-downloads">Install</a> &middot; <a href="#collect-on-the-old-pc">Collect on the old PC</a> &middot; <a href="#shortcuts">Shortcuts</a> &middot; <a href="#privacy-and-limitations">Privacy</a> &middot; <a href="#build">Build</a> &middot; <a href="https://github.com/rusty-win-tools/Migration/blob/main/docs/images/icon.ico?raw=true">Windows icon</a></p>
 
 Migration creates a portable Windows setup plan from the applications and preferences you choose. Move the plan to another PC, review differences and run each stage separately. Opening a file never installs software or changes a setting.
@@ -14,12 +19,12 @@ Choose the download that matches **Settings > System > About > System type**. No
 | Windows on Arm (ARM64) | [Install ARM64](https://github.com/rusty-win-tools/Migration/releases/latest/download/Migration-windows-arm64.msi) | [ARM64 ZIP](https://github.com/rusty-win-tools/Migration/releases/latest/download/Migration-windows-arm64.zip) |
 
 - **Installer:** Close the app before updating. Run the MSI, then open **Rusty Migration** from Start. It installs for your account only. Uninstall in **Settings > Apps** without removing your data or portable copies.
-- **Portable:** Extract the ZIP to a folder and run `Migration.exe`. No setup is required.
+- **Portable:** Extract the **entire ZIP** into a new folder and run `Migration.exe`. Keep `rusty-migration-engine.exe`, the runtime, resources and subfolders together.
 
-Find standalone executables and checksums on the [release page](https://github.com/rusty-win-tools/Migration/releases).
-To verify an MSI, ZIP or EXE, open PowerShell in your download folder and run
-`Get-FileHash .\Migration-windows-x64.msi -Algorithm SHA256`, replacing the filename with yours.
-Compare the hash with the entry for that filename in `SHA256SUMS.txt` from the same release.
+Both formats contain the WinUI 3 app, its local Rust engine, .NET and the Windows App SDK.
+`Migration.exe` alone is not a portable copy. To check the download in PowerShell, run
+`Get-FileHash .\Migration-windows-x64.msi -Algorithm SHA256`, replacing the filename with your MSI or ZIP.
+Compare the hash with the entry in [SHA256SUMS.txt](https://github.com/rusty-win-tools/Migration/releases/latest/download/SHA256SUMS.txt) from the same release.
 
 ## Collect on the old PC
 
@@ -42,7 +47,7 @@ Migration validates and stages each product's settings separately. It saves and 
 
 ## Privacy and limitations
 
-Local profile reading, transfer files, preview and undo work offline. WinGet export, comparison and installation can use the network. Transfer files and checklists are **unencrypted**. They contain package IDs, optional versions and selected preferences. Protect them accordingly. `%LOCALAPPDATA%\Rusty\Migration` holds appearance data, transient WinGet requests and local undo records. Activity is session-only. Undo records contain only approved prior values, not full profiles. The application does not migrate documents, browser data, secrets, keys, licenses, sign-ins, scripts or arbitrary strings.
+Local profile reading, transfer files, preview and undo work offline. WinGet export, comparison and installation can use the network. Transfer files and checklists are **unencrypted**. They contain package IDs, optional versions and selected preferences. Protect them accordingly. `%LOCALAPPDATA%\Rusty\Migration.WinUI` holds appearance data, transient WinGet requests and local undo records. Activity is session-only. Undo records contain only approved prior values, not full profiles. The application does not migrate documents, browser data, secrets, keys, licenses, sign-ins, scripts or arbitrary strings.
 
 Supported files are the default user settings of VS Code, VS Code Insiders, VSCodium, Windows Terminal (stable, Preview and unpackaged), Sublime Text (current and 3) and Zed. Only explicitly set, approved display, editing and layout values are offered. Custom themes, nested profiles, extensions, paths, machine policy, portable layouts and unsupported values are not transferred. Use local UTF-8 JSON or JSON with comments, up to 2 MiB per profile. Transfers are limited to 8 MiB, 5,000 applications and 250 preferences. Redirected network locations, junctions and placeholders are unsupported.
 
@@ -76,22 +81,28 @@ Removing a workset never removes source files.
 
 From Hub or a shortcut, `Migration.exe --handoff "C:\Example\Transfer.json"` uses the same import flow as a drop. Review one transfer plan or WinGet JSON export. No installation or setting change is started.
 
-## WinUI 3 preview
+## WinUI 3 and local builds
 
-The optional WinUI 3 interface uses a local Rust engine. It stores its own settings
-and Worksets under `%LOCALAPPDATA%\Rusty\Migration.WinUI`. The release downloads
-still use the original interface; some features and shortcuts differ.
+The Windows downloads use WinUI 3 and a local Rust engine. Settings and
+Worksets live in `%LOCALAPPDATA%\Rusty\Migration.WinUI`, separate from the classic app.
 
-From the repository root, with the .NET 10 SDK, Windows App Runtime 2, stable Rust
+For a framework-dependent build, use the .NET 10 SDK, Windows App Runtime 2, stable Rust
 for MSVC, Visual C++ tools and the Windows SDK:
 
 ```powershell
-dotnet build .\winui\RustyMigration.csproj -c Release -r win-x64
+dotnet build .\winui\RustyMigration.csproj -c Release -r win-x64 -p:Platform=x64
 cargo test --locked --release --manifest-path .\winui\engine\Cargo.toml
 ```
 
-Open `RustyMigration.exe` in the build output. Keep `rusty-migration-engine.exe` and
+Open `Migration.exe` in the build output. Keep `rusty-migration-engine.exe` and
 the other output files beside it. Press **Ctrl+Alt+J** for Worksets and help.
+
+For a self-contained build, run `.\release.ps1` from the repository root.
+It checks the Rust engine, publishes the WinUI project and verifies the ZIP
+under `dist`. The root Cargo project also contains the classic interface.
+GitHub Actions builds x64 and ARM64, checks the installers against the ZIPs,
+and publishes both formats and checksums only for the current approved PR
+merge on `main`.
 
 ## Build
 
@@ -99,7 +110,7 @@ Use stable Rust MSVC, Visual Studio C++ build tools and the Windows SDK. Run `ca
 
 ### Build the Windows installer
 
-From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newer:
+From the repository root in PowerShell 7.3 or later, with the .NET 10 SDK:
 
 ```powershell
 .\release.ps1 -Architecture x64
@@ -107,5 +118,5 @@ From the repository root in PowerShell 7.3 or later, with the .NET 8 SDK or newe
 ```
 
 Use `arm64` in both commands for Windows on Arm. The installer script restores WiX 5.0.2
-in a temporary folder and checks the packaged executable against the ZIP before writing
+in a temporary folder and checks every installed file against the ZIP before writing
 the MSI to `dist`.
