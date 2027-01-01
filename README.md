@@ -63,6 +63,13 @@ WinGet cannot identify every installed program. Store-only, custom-source, unrec
 - If a profile isn't found, open the application once under the destination Windows account. Close it and refresh the preview. Resolve malformed JSON, duplicate top-level keys or changed files in the original app first.
 - If an undo record cannot be saved, no preference is changed for that product. Check available space and write access. Read **Activity** for individual errors and **Backups** for recovery.
 
+## App updates
+
+**App updates > Check for updates** compares this copy with the latest stable release on GitHub.
+Turn on **Check automatically** for daily checks while the app is open and an in-app notice for each new version.
+Checks are optional and off by default. They request only this app's public release address, never upload
+your files or install anything. Check preferences and results are saved locally.
+
 ## Worksets and offline guide
 
 Open **Worksets** from the sidebar or press **Ctrl+Alt+J**. Search page names,
